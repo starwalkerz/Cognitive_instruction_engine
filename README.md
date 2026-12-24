@@ -141,70 +141,118 @@ decision = workspace.evaluate()
 The example illustrates the API shape; one passing episode is not enough to
 close a criterion or the Bildung aggregate.
 
-### Optional Suggestopedia module
+### Optional Suggestopedia module — Multi-View Learning Protocol
 
-The repository includes an independent, standard-library-only Suggestopedia-inspired session planner at `src/methods/suggestopedia.py`.
+The repository includes an independent, standard-library-only machine-learning training protocol at `src/methods/suggestopedia.py`.
 
-The module is intentionally separate from the `cogteach` package. It can be used without importing or modifying the Cognitive Instruction Engine's core instructional subsystems.
+The module adapts selected structural ideas associated with Suggestopedia into a computational framework based on representation learning, structured exposure, consistency regularization and empirical risk minimization.
 
-#### Scope
+It does not reproduce the original human instructional method.
 
-The planner provides a structured instructional sequence:
+#### Mathematical foundation
 
-1. **Preparation** — establish a welcoming, accessible learning environment.
-2. **Introduction** — introduce the topic, context and relevant vocabulary.
-3. **Active concert** — present the material expressively.
-4. **Passive concert** — provide a second, less demanding presentation of the same material.
-5. **Elaboration** — revisit the material through varied activities.
-6. **Activation** — encourage meaningful use, dialogue and optional role-play.
-7. **Reflection** — identify learning, remaining questions and next steps.
+The module supports a composite optimization objective:
 
-Musical accompaniment is optional. The module does not play audio or require audio dependencies.
+\[
+\mathcal{L}(\theta)=
+\alpha\mathcal{L}_{\mathrm{sup}}(\theta)
++\beta\mathcal{L}_{\mathrm{cons}}(\theta)
++\gamma\mathcal{R}(\theta)
+\]
+
+Where:
+
+- \(\mathcal{L}_{\mathrm{sup}}\) represents weighted supervised empirical risk.
+- \(\mathcal{L}_{\mathrm{cons}}\) penalizes disagreement between target-preserving representations of the same example.
+- \(\mathcal{R}\) represents an externally calculated regularization penalty.
+- \(\alpha,\beta,\gamma\) are configurable non-negative coefficients.
+
+The consistency term is appropriate only when the selected transformations preserve the underlying target. That assumption must be established by the dataset or application; the module does not infer semantic equivalence automatically.
+
+#### Training stages
+
+The planner constructs three deterministic stages:
+
+1. **Foundation** — canonical representations are presented in increasing order of declared difficulty.
+2. **Invariance** — multiple target-preserving representations of the same example are grouped for consistency-based training.
+3. **Integration** — target-preserving representations are scheduled in stable example-identifier order, without the initial difficulty ordering.
+
+These stages define a training schedule, not an independent guarantee of learning or generalization.
 
 #### Usage
 
 ```python
 from methods.suggestopedia import (
-    SuggestopediaMaterial,
-    build_suggestopedia_plan,
+    TrainingView,
+    TrainingExample,
+    SuggestopediaPlanner,
+    LearningObjective,
+    ConsistencyTerm,
+    evaluate_objective,
 )
 
-material = SuggestopediaMaterial(
-    title="Introducing a new language",
-    objective="Use basic expressions in a simple conversation.",
-    content_blocks=(
-        "Good morning. How are you?",
-        "I am well, thank you. And you?",
+examples = (
+    TrainingExample(
+        example_id="example-001",
+        difficulty=0.2,
+        canonical_view_id="canonical",
+        views=(
+            TrainingView("canonical", "original"),
+            TrainingView("alternative", "paraphrase"),
+        ),
     ),
-    target_vocabulary=("good morning", "how are you", "thank you"),
-    role_play_scenarios=(
-        "Greet someone and introduce yourself.",
+)
+
+planner = SuggestopediaPlanner()
+plan = planner.build_plan(examples, batch_size=16)
+
+objective = LearningObjective(
+    supervised_weight=1.0,
+    consistency_weight=0.1,
+    regularization_weight=0.01,
+)
+
+result = evaluate_objective(
+    {"example-001": 0.25},
+    consistency_terms=(
+        ConsistencyTerm(
+            example_id="example-001",
+            first_view_id="canonical",
+            second_view_id="alternative",
+            squared_distance=0.04,
+        ),
     ),
+    regularization_penalty=0.1,
+    objective=objective,
 )
 
-plan = build_suggestopedia_plan(
-    material,
-    music_enabled=True,
-)
-
-for step in plan.steps:
-    print(step.phase.value)
-    print(step.purpose)
+print(plan)
+print(result.total_loss)
 ```
 
-Run directly from the repository with `PYTHONPATH=src`, or import the installed module when the package has been installed.
+#### Architectural boundaries
 
-#### Architectural boundary
+The module:
 
-Suggestopedia is an instructional methodology, not a transformation primitive or a new mastery criterion. This module therefore remains outside the core `cogteach` implementation.
+- is independent of the `cogteach` package;
+- requires no third-party runtime dependencies;
+- does not implement a neural network, optimizer, gradient calculation or automatic differentiation;
+- does not load datasets or modify model parameters;
+- does not determine whether a transformation genuinely preserves its target;
+- does not replace independent validation or test datasets.
 
-It does not:
-- modify the existing Ausbildung/Bildung methodology;
-- bypass the nine-criterion mastery requirements;
-- infer psychological states or learner receptiveness;
-- claim guaranteed learning improvements;
-- require an LLM, database, network connection or third-party runtime dependency.
+The calling ML system is responsible for calculating model outputs, supervised losses, representation distances, regularization penalties, gradients and parameter updates.
 
-The planner produces an instructional structure. Learning outcomes must still be evaluated through appropriate, independent evidence.
+#### Evaluation requirements
 
-The implementation is Suggestopedia-inspired and does not claim to reproduce every historical practice or theoretical assertion associated with Lozanov's original method.
+Training loss alone is insufficient to establish successful learning.
+
+Applications using this protocol should independently evaluate:
+
+- validation and test performance;
+- generalization to unseen examples;
+- robustness under relevant transformations;
+- calibration and uncertainty where applicable;
+- whether consistency regularization suppresses useful distinctions.
+
+The method is a representation-aware training schedule with an explicit optimization objective. Its effectiveness must be established empirically for each application.
