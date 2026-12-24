@@ -1,392 +1,541 @@
 
-"""Suggestopedia-inspired instructional planning.
+"""Suggestopedia-inspired multi-view learning protocol.
 
-This module provides a small, dependency-free planner for structuring
-Suggestopedia-inspired learning sessions.
+This module adapts selected structural ideas associated with Suggestopedia
+to machine learning through explicit mathematical objectives and deterministic
+training schedules.
 
-It distinguishes the classical method's concert-reading sequence from
-broader instructional practices often associated with Suggestopedia:
-psychological safety, positive and non-coercive suggestion, an inviting
-learning environment, elaboration, role-play, and active use of material.
+It does not reproduce human instructional procedures.
 
-The module creates plans. It does not play music, assess psychological
-states, diagnose learners, or claim that a particular method guarantees
-improved learning outcomes.
+The computational interpretation is:
 
-The implementation is deliberately independent of the cogteach package.
+    structured exposure
+        -> representation-aware training
+        -> consistency optimization
+        -> mixed-view integration
+        -> independent evaluation
+
+The module is model-agnostic. It does not implement a neural network,
+optimizer, automatic differentiation, dataset loader or evaluation model.
+
+It provides:
+
+- immutable descriptions of examples and their representations;
+- deterministic, staged training schedules;
+- explicit target-preservation declarations;
+- a composite supervised and consistency objective;
+- validation of objective inputs.
+
+Only the Python standard library is required.
 """
 
 from __future__ import annotations
 
+import math
+
 from dataclasses import dataclass
 from enum import Enum
-from typing import Final
+from typing import Final, Mapping
 
 
-class SessionPhase(str, Enum):
-    """The stages used by this Suggestopedia-inspired session planner."""
+class TrainingPhase(str, Enum):
+    """Stages in the multi-view training schedule."""
 
-    PREPARATION = "preparation"
-    INTRODUCTION = "introduction"
-    ACTIVE_CONCERT = "active_concert"
-    PASSIVE_CONCERT = "passive_concert"
-    ELABORATION = "elaboration"
-    ACTIVATION = "activation"
-    REFLECTION = "reflection"
+    FOUNDATION = "foundation"
+    INVARIANCE = "invariance"
+    INTEGRATION = "integration"
 
 
 @dataclass(frozen=True, slots=True)
-class SuggestopediaMaterial:
-    """The learning material from which a session plan is constructed.
+class TrainingView:
+    """One representation of a training example.
 
     Attributes:
-        title:
-            A short name for the learning session.
-        objective:
-            The capability or understanding the session should support.
-        content_blocks:
-            Ordered passages, explanations, dialogues, or other material
-            to introduce during the session.
-        target_vocabulary:
-            Optional words or expressions that learners should encounter.
-        role_play_scenarios:
-            Optional situations in which learners can use the material.
+        view_id:
+            Unique identifier within its parent example.
+        representation:
+            Description of the representation type.
+        target_preserving:
+            Whether this representation is declared to preserve the
+            example's target.
+
+    A target-preserving declaration is a dataset or domain assumption.
+    This module cannot establish its semantic correctness.
     """
 
-    title: str
-    objective: str
-    content_blocks: tuple[str, ...]
-    target_vocabulary: tuple[str, ...] = ()
-    role_play_scenarios: tuple[str, ...] = ()
+    view_id: str
+    representation: str
+    target_preserving: bool = True
 
     def __post_init__(self) -> None:
-        if not self.title.strip():
-            raise ValueError("title must not be empty")
-        if not self.objective.strip():
-            raise ValueError("objective must not be empty")
-        if not self.content_blocks:
-            raise ValueError("at least one content block is required")
+        if not self.view_id.strip():
+            raise ValueError("view_id must not be empty")
 
-        for index, block in enumerate(self.content_blocks):
-            if not block.strip():
-                raise ValueError(
-                    f"content block at index {index} must not be empty"
-                )
-
-        for index, item in enumerate(self.target_vocabulary):
-            if not item.strip():
-                raise ValueError(
-                    f"target vocabulary item at index {index} must not be empty"
-                )
-
-        for index, scenario in enumerate(self.role_play_scenarios):
-            if not scenario.strip():
-                raise ValueError(
-                    f"role-play scenario at index {index} must not be empty"
-                )
+        if not self.representation.strip():
+            raise ValueError("representation must not be empty")
 
 
 @dataclass(frozen=True, slots=True)
-class SessionStep:
-    """One instructional action within a session."""
+class TrainingExample:
+    """A training example with one or more available representations."""
 
-    phase: SessionPhase
-    purpose: str
-    instructor_actions: tuple[str, ...]
-    learner_actions: tuple[str, ...]
-    material_indices: tuple[int, ...] = ()
+    example_id: str
+    difficulty: float
+    views: tuple[TrainingView, ...]
+    canonical_view_id: str
+
+    def __post_init__(self) -> None:
+        if not self.example_id.strip():
+            raise ValueError("example_id must not be empty")
+
+        if not math.isfinite(self.difficulty):
+            raise ValueError("difficulty must be finite")
+
+        if not 0.0 <= self.difficulty <= 1.0:
+            raise ValueError("difficulty must be between 0 and 1")
+
+        if not self.views:
+            raise ValueError("at least one view is required")
+
+        view_ids = [view.view_id for view in self.views]
+
+        if len(view_ids) != len(set(view_ids)):
+            raise ValueError("view identifiers must be unique")
+
+        if self.canonical_view_id not in view_ids:
+            raise ValueError(
+                "canonical_view_id must identify an available view"
+            )
+
+        canonical = next(
+            view
+            for view in self.views
+            if view.view_id == self.canonical_view_id
+        )
+
+        if not canonical.target_preserving:
+            raise ValueError(
+                "the canonical view must be target-preserving"
+            )
+
+    @property
+    def target_preserving_views(self) -> tuple[TrainingView, ...]:
+        """Return only representations declared to preserve the target."""
+
+        return tuple(
+            view
+            for view in self.views
+            if view.target_preserving
+        )
 
 
 @dataclass(frozen=True, slots=True)
-class SuggestopediaPlan:
-    """An ordered, inspectable plan for one instructional session."""
+class TrainingTask:
+    """A scheduled operation over one example and selected views."""
 
-    title: str
-    objective: str
-    steps: tuple[SessionStep, ...]
-    music_enabled: bool
-    methodological_notes: tuple[str, ...]
-    limitations: tuple[str, ...]
+    example_id: str
+    view_ids: tuple[str, ...]
 
 
-DEFAULT_METHODOLOGICAL_NOTES: Final[tuple[str, ...]] = (
-    "Create a calm, welcoming and non-threatening learning environment.",
-    "Use positive, respectful language without coercion or exaggerated promises.",
-    "Present meaningful material in context rather than as disconnected fragments.",
-    "Use the concert-reading stages to give learners repeated exposure to the material.",
-    "Allow elaboration and active use after the initial presentation.",
-    "Treat participation, performance and role-play as opportunities rather than tests of personality.",
-)
+@dataclass(frozen=True, slots=True)
+class TrainingStage:
+    """One stage and its ordered training batches."""
 
-DEFAULT_LIMITATIONS: Final[tuple[str, ...]] = (
-    "This planner structures instructional activities; it does not measure learning.",
-    "The presence of music does not establish that learning has improved.",
-    "Music is optional in this implementation and must not obstruct access, attention or comprehension.",
-    "Learner preferences, accessibility requirements and sensory needs should guide environmental choices.",
-    "The plan does not reproduce every historical or theoretical claim associated with Lozanov's original method.",
-    "Learning outcomes must be evaluated using independent evidence appropriate to the learning objective.",
-)
+    phase: TrainingPhase
+    batches: tuple[tuple[TrainingTask, ...], ...]
+
+    @property
+    def task_count(self) -> int:
+        return sum(len(batch) for batch in self.batches)
+
+
+@dataclass(frozen=True, slots=True)
+class TrainingPlan:
+    """Complete deterministic training schedule."""
+
+    stages: tuple[TrainingStage, ...]
+    batch_size: int
+    example_count: int
+
+    @property
+    def task_count(self) -> int:
+        return sum(stage.task_count for stage in self.stages)
+
+
+@dataclass(frozen=True, slots=True)
+class LearningObjective:
+    """Coefficients of the composite optimization objective.
+
+    The objective is:
+
+        L = alpha * L_supervised
+          + beta * L_consistency
+          + gamma * R
+
+    Coefficients are non-negative. They need not sum to one.
+    """
+
+    supervised_weight: float = 1.0
+    consistency_weight: float = 0.1
+    regularization_weight: float = 0.0
+
+    def __post_init__(self) -> None:
+        coefficients = (
+            self.supervised_weight,
+            self.consistency_weight,
+            self.regularization_weight,
+        )
+
+        for coefficient in coefficients:
+            if not math.isfinite(coefficient):
+                raise ValueError("objective coefficients must be finite")
+
+            if coefficient < 0.0:
+                raise ValueError(
+                    "objective coefficients must not be negative"
+                )
+
+        if not any(coefficient > 0.0 for coefficient in coefficients):
+            raise ValueError(
+                "at least one objective coefficient must be positive"
+            )
+
+
+@dataclass(frozen=True, slots=True)
+class ConsistencyTerm:
+    """Squared disagreement between two target-preserving representations.
+
+    squared_distance is expected to be computed by the model or training
+    framework, for example as a squared Euclidean distance between latent
+    representations or model outputs.
+
+    The two views must belong to the same underlying example.
+    """
+
+    example_id: str
+    first_view_id: str
+    second_view_id: str
+    squared_distance: float
+
+    def __post_init__(self) -> None:
+        if not self.example_id.strip():
+            raise ValueError("example_id must not be empty")
+
+        if not self.first_view_id.strip():
+            raise ValueError("first_view_id must not be empty")
+
+        if not self.second_view_id.strip():
+            raise ValueError("second_view_id must not be empty")
+
+        if self.first_view_id == self.second_view_id:
+            raise ValueError("consistency views must be distinct")
+
+        if not math.isfinite(self.squared_distance):
+            raise ValueError("squared_distance must be finite")
+
+        if self.squared_distance < 0.0:
+            raise ValueError("squared_distance must not be negative")
+
+
+@dataclass(frozen=True, slots=True)
+class ObjectiveBreakdown:
+    """Inspectable components of the evaluated objective."""
+
+    supervised_loss: float
+    consistency_loss: float
+    regularization_penalty: float
+    weighted_supervised_loss: float
+    weighted_consistency_loss: float
+    weighted_regularization: float
+    total_loss: float
+
+
+def _make_batches(
+    tasks: tuple[TrainingTask, ...],
+    batch_size: int,
+) -> tuple[tuple[TrainingTask, ...], ...]:
+    """Partition ordered tasks into deterministic batches."""
+
+    return tuple(
+        tasks[start:start + batch_size]
+        for start in range(0, len(tasks), batch_size)
+    )
 
 
 class SuggestopediaPlanner:
-    """Build a structured session plan without external dependencies.
+    """Construct a staged multi-view training schedule.
 
-    The planner represents a practical instructional sequence. It does not
-    prescribe a particular musical genre, tempo, recording, room design,
-    learner response, or psychological condition.
+    Difficulty is treated as an externally supplied ordering variable,
+    not as an objectively measured property of an example.
+
+    The planner does not modify model parameters. Training and optimization
+    are performed by the calling machine-learning system.
     """
 
     def build_plan(
         self,
-        material: SuggestopediaMaterial,
+        examples: tuple[TrainingExample, ...],
         *,
-        music_enabled: bool = True,
-    ) -> SuggestopediaPlan:
-        """Construct a session plan from the supplied learning material.
+        batch_size: int = 16,
+    ) -> TrainingPlan:
+        """Create a deterministic three-stage training schedule.
 
-        Args:
-            material:
-                Validated instructional material.
-            music_enabled:
-                Whether the plan should include optional musical accompaniment
-                during the concert-reading stages. This setting does not cause
-                audio playback or require an audio dependency.
+        Foundation:
+            Uses one canonical representation per example, ordered by
+            increasing declared difficulty.
 
-        Returns:
-            An immutable SuggestopediaPlan.
+        Invariance:
+            Groups multiple target-preserving representations of the
+            same example into a single task.
+
+        Integration:
+            Uses all target-preserving representations in stable
+            example-identifier order.
+
+        The schedule does not include validation or test data.
         """
 
-        material_indices = tuple(range(len(material.content_blocks)))
-        steps: list[SessionStep] = []
+        if batch_size < 1:
+            raise ValueError("batch_size must be positive")
 
-        steps.append(
-            SessionStep(
-                phase=SessionPhase.PREPARATION,
-                purpose=(
-                    "Establish a welcoming environment and make the session "
-                    "purpose clear."
-                ),
-                instructor_actions=(
-                    "Arrange the learning environment to support comfort, "
-                    "attention and accessibility.",
-                    "Explain the session objective and the activities that "
-                    "learners may encounter.",
-                    "Invite learners to raise practical needs or concerns.",
-                ),
-                learner_actions=(
-                    "Become familiar with the session structure.",
-                    "Identify any environmental or accessibility needs.",
+        if not examples:
+            raise ValueError("at least one training example is required")
+
+        example_ids = [example.example_id for example in examples]
+
+        if len(example_ids) != len(set(example_ids)):
+            raise ValueError("example identifiers must be unique")
+
+        stages: list[TrainingStage] = []
+
+        # Stage 1: structured foundational exposure.
+        #
+        # A canonical representation is selected for each example.
+        # Difficulty is used only to establish a declared curriculum order.
+
+        foundation_examples = sorted(
+            examples,
+            key=lambda example: (
+                example.difficulty,
+                example.example_id,
+            ),
+        )
+
+        foundation_tasks = tuple(
+            TrainingTask(
+                example_id=example.example_id,
+                view_ids=(example.canonical_view_id,),
+            )
+            for example in foundation_examples
+        )
+
+        stages.append(
+            TrainingStage(
+                phase=TrainingPhase.FOUNDATION,
+                batches=_make_batches(
+                    foundation_tasks,
+                    batch_size,
                 ),
             )
         )
 
-        introduction_actions = [
-            "Introduce the topic and connect it to relevant prior knowledge.",
-            "Explain the context in which the material will be used.",
-        ]
+        # Stage 2: target-preserving multi-view consistency.
+        #
+        # Only examples with at least two target-preserving views
+        # can contribute a consistency comparison.
 
-        if material.target_vocabulary:
-            vocabulary = ", ".join(material.target_vocabulary)
-            introduction_actions.append(
-                f"Introduce the target vocabulary in context: {vocabulary}."
+        invariance_tasks = []
+
+        for example in sorted(
+            examples,
+            key=lambda item: item.example_id,
+        ):
+            views = example.target_preserving_views
+
+            if len(views) < 2:
+                continue
+
+            invariance_tasks.append(
+                TrainingTask(
+                    example_id=example.example_id,
+                    view_ids=tuple(
+                        view.view_id
+                        for view in views
+                    ),
+                )
             )
 
-        steps.append(
-            SessionStep(
-                phase=SessionPhase.INTRODUCTION,
-                purpose=(
-                    "Give learners an understandable context for the material "
-                    "before the concert-reading stages."
-                ),
-                instructor_actions=tuple(introduction_actions),
-                learner_actions=(
-                    "Listen, observe and ask clarifying questions.",
-                    "Relate the topic to existing knowledge or experience.",
-                ),
-                material_indices=material_indices,
-            )
-        )
-
-        active_concert_actions = [
-            "Read or present the material in a clear, expressive and "
-            "meaningful manner.",
-            "Preserve the natural structure and meaning of the material.",
-            "Allow learners to follow the text or other supplied material.",
-        ]
-
-        passive_concert_actions = [
-            "Present the same material again at a measured, comfortable pace.",
-            "Allow learners to listen and follow without requiring immediate "
-            "verbal responses.",
-            "Avoid turning the listening stage into a test.",
-        ]
-
-        if music_enabled:
-            active_concert_actions.append(
-                "If appropriate, use unobtrusive musical accompaniment that "
-                "does not compete with the spoken material."
-            )
-            passive_concert_actions.append(
-                "Optional background music may accompany the reading, provided "
-                "it remains accessible and does not interfere with comprehension."
-            )
-        else:
-            active_concert_actions.append(
-                "Present the material without musical accompaniment."
-            )
-            passive_concert_actions.append(
-                "Repeat the material without musical accompaniment."
-            )
-
-        steps.append(
-            SessionStep(
-                phase=SessionPhase.ACTIVE_CONCERT,
-                purpose=(
-                    "Provide an expressive first presentation of the material."
-                ),
-                instructor_actions=tuple(active_concert_actions),
-                learner_actions=(
-                    "Follow the material.",
-                    "Attend to its meaning, structure and expression.",
-                ),
-                material_indices=material_indices,
-            )
-        )
-
-        steps.append(
-            SessionStep(
-                phase=SessionPhase.PASSIVE_CONCERT,
-                purpose=(
-                    "Provide a second, less demanding opportunity to encounter "
-                    "the same material."
-                ),
-                instructor_actions=tuple(passive_concert_actions),
-                learner_actions=(
-                    "Listen or follow the material at a comfortable pace.",
-                    "Use the opportunity for further exposure without pressure "
-                    "to perform.",
-                ),
-                material_indices=material_indices,
-            )
-        )
-
-        elaboration_actions = [
-            "Revisit important ideas and expressions through varied, low-pressure "
-            "activities.",
-            "Invite learners to identify patterns, meanings and relationships.",
-            "Use games, dialogue, questions or creative exercises where they "
-            "serve the objective.",
-        ]
-
-        if material.target_vocabulary:
-            elaboration_actions.append(
-                "Revisit target vocabulary through meaningful examples and "
-                "contextual use."
-            )
-
-        steps.append(
-            SessionStep(
-                phase=SessionPhase.ELABORATION,
-                purpose=(
-                    "Develop familiarity with the material through varied "
-                    "engagement and contextual reinforcement."
-                ),
-                instructor_actions=tuple(elaboration_actions),
-                learner_actions=(
-                    "Explore the material through discussion or structured "
-                    "activities.",
-                    "Ask questions and make connections.",
-                    "Participate at an appropriate level of challenge.",
-                ),
-                material_indices=material_indices,
-            )
-        )
-
-        activation_actions = [
-            "Invite learners to use the material in meaningful situations.",
-            "Offer structured activities before expecting independent use.",
-            "Provide feedback that is specific, respectful and connected to "
-            "the learning objective.",
-        ]
-
-        if material.role_play_scenarios:
-            activation_actions.append(
-                "Use the supplied role-play scenarios as optional opportunities "
-                "for contextual practice."
-            )
-
-        learner_activation_actions = [
-            "Use the material in dialogue, explanation, problem-solving or "
-            "another relevant activity.",
-            "Choose an appropriate way to demonstrate understanding.",
-        ]
-
-        if material.role_play_scenarios:
-            learner_activation_actions.append(
-                "Try a role-play scenario, adapt it or propose an alternative."
-            )
-
-        steps.append(
-            SessionStep(
-                phase=SessionPhase.ACTIVATION,
-                purpose=(
-                    "Move from exposure and elaboration to meaningful use."
-                ),
-                instructor_actions=tuple(activation_actions),
-                learner_actions=tuple(learner_activation_actions),
-                material_indices=material_indices,
-            )
-        )
-
-        steps.append(
-            SessionStep(
-                phase=SessionPhase.REFLECTION,
-                purpose=(
-                    "Make learning, remaining questions and possible next steps "
-                    "explicit."
-                ),
-                instructor_actions=(
-                    "Invite learners to identify what became clearer and what "
-                    "remains difficult.",
-                    "Record questions or areas that may need further instruction.",
-                    "Use objective-related evidence rather than subjective "
-                    "impressions of confidence as the basis for mastery claims.",
-                ),
-                learner_actions=(
-                    "Describe something understood or used during the session.",
-                    "Identify an unresolved question or a useful next step.",
+        stages.append(
+            TrainingStage(
+                phase=TrainingPhase.INVARIANCE,
+                batches=_make_batches(
+                    tuple(invariance_tasks),
+                    batch_size,
                 ),
             )
         )
 
-        return SuggestopediaPlan(
-            title=material.title,
-            objective=material.objective,
-            steps=tuple(steps),
-            music_enabled=music_enabled,
-            methodological_notes=DEFAULT_METHODOLOGICAL_NOTES,
-            limitations=DEFAULT_LIMITATIONS,
+        # Stage 3: integrated representation exposure.
+        #
+        # Examples are ordered by identifier rather than difficulty.
+        # This removes the initial curriculum ordering from this stage.
+
+        integration_tasks = tuple(
+            TrainingTask(
+                example_id=example.example_id,
+                view_ids=tuple(
+                    view.view_id
+                    for view in example.target_preserving_views
+                ),
+            )
+            for example in sorted(
+                examples,
+                key=lambda item: item.example_id,
+            )
+        )
+
+        stages.append(
+            TrainingStage(
+                phase=TrainingPhase.INTEGRATION,
+                batches=_make_batches(
+                    integration_tasks,
+                    batch_size,
+                ),
+            )
+        )
+
+        return TrainingPlan(
+            stages=tuple(stages),
+            batch_size=batch_size,
+            example_count=len(examples),
         )
 
 
-def build_suggestopedia_plan(
-    material: SuggestopediaMaterial,
+def evaluate_objective(
+    supervised_losses: Mapping[str, float],
     *,
-    music_enabled: bool = True,
-) -> SuggestopediaPlan:
-    """Convenience function for creating a Suggestopedia session plan."""
+    consistency_terms: tuple[ConsistencyTerm, ...] = (),
+    regularization_penalty: float = 0.0,
+    supervised_weights: Mapping[str, float] | None = None,
+    objective: LearningObjective = LearningObjective(),
+) -> ObjectiveBreakdown:
+    """Evaluate the scalar composite objective from supplied model losses.
 
-    return SuggestopediaPlanner().build_plan(
-        material,
-        music_enabled=music_enabled,
+    The caller supplies supervised losses and consistency distances
+    calculated by its model or training framework.
+
+    Weighted supervised empirical risk:
+
+        L_supervised =
+            sum(w_i * loss_i) / sum(w_i)
+
+    Consistency penalty:
+
+        L_consistency =
+            mean(squared_distance_j)
+
+    Composite objective:
+
+        L =
+            alpha * L_supervised
+            + beta * L_consistency
+            + gamma * regularization_penalty
+
+    The function evaluates the objective only. It does not calculate
+    gradients or update model parameters.
+    """
+
+    if not supervised_losses:
+        raise ValueError("at least one supervised loss is required")
+
+    if not math.isfinite(regularization_penalty):
+        raise ValueError("regularization penalty must be finite")
+
+    if regularization_penalty < 0.0:
+        raise ValueError("regularization penalty must not be negative")
+
+    weights = supervised_weights or {}
+
+    unknown_weight_ids = set(weights) - set(supervised_losses)
+
+    if unknown_weight_ids:
+        raise ValueError(
+            "supervised weights contain unknown example identifiers"
+        )
+
+    weighted_loss_sum = 0.0
+    total_weight = 0.0
+
+    for example_id, loss in supervised_losses.items():
+        if not example_id.strip():
+            raise ValueError("supervised loss identifiers must not be empty")
+
+        if not math.isfinite(loss):
+            raise ValueError("supervised losses must be finite")
+
+        weight = weights.get(example_id, 1.0)
+
+        if not math.isfinite(weight):
+            raise ValueError("supervised weights must be finite")
+
+        if weight < 0.0:
+            raise ValueError("supervised weights must not be negative")
+
+        weighted_loss_sum += weight * loss
+        total_weight += weight
+
+    if total_weight <= 0.0:
+        raise ValueError("total supervised weight must be positive")
+
+    supervised_loss = weighted_loss_sum / total_weight
+
+    if consistency_terms:
+        consistency_loss = sum(
+            term.squared_distance
+            for term in consistency_terms
+        ) / len(consistency_terms)
+    else:
+        consistency_loss = 0.0
+
+    weighted_supervised = (
+        objective.supervised_weight * supervised_loss
+    )
+
+    weighted_consistency = (
+        objective.consistency_weight * consistency_loss
+    )
+
+    weighted_regularization = (
+        objective.regularization_weight * regularization_penalty
+    )
+
+    total_loss = (
+        weighted_supervised
+        + weighted_consistency
+        + weighted_regularization
+    )
+
+    return ObjectiveBreakdown(
+        supervised_loss=supervised_loss,
+        consistency_loss=consistency_loss,
+        regularization_penalty=regularization_penalty,
+        weighted_supervised_loss=weighted_supervised,
+        weighted_consistency_loss=weighted_consistency,
+        weighted_regularization=weighted_regularization,
+        total_loss=total_loss,
     )
 
 
-__all__ = [
-    "SessionPhase",
-    "SuggestopediaMaterial",
-    "SessionStep",
-    "SuggestopediaPlan",
+__all__: Final[tuple[str, ...]] = (
+    "TrainingPhase",
+    "TrainingView",
+    "TrainingExample",
+    "TrainingTask",
+    "TrainingStage",
+    "TrainingPlan",
+    "LearningObjective",
+    "ConsistencyTerm",
+    "ObjectiveBreakdown",
     "SuggestopediaPlanner",
-    "build_suggestopedia_plan",
-]
+    "evaluate_objective",
+)
