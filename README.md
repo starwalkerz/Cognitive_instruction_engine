@@ -140,3 +140,71 @@ decision = workspace.evaluate()
 
 The example illustrates the API shape; one passing episode is not enough to
 close a criterion or the Bildung aggregate.
+
+### Optional Suggestopedia module
+
+The repository includes an independent, standard-library-only Suggestopedia-inspired session planner at `src/methods/suggestopedia.py`.
+
+The module is intentionally separate from the `cogteach` package. It can be used without importing or modifying the Cognitive Instruction Engine's core instructional subsystems.
+
+#### Scope
+
+The planner provides a structured instructional sequence:
+
+1. **Preparation** — establish a welcoming, accessible learning environment.
+2. **Introduction** — introduce the topic, context and relevant vocabulary.
+3. **Active concert** — present the material expressively.
+4. **Passive concert** — provide a second, less demanding presentation of the same material.
+5. **Elaboration** — revisit the material through varied activities.
+6. **Activation** — encourage meaningful use, dialogue and optional role-play.
+7. **Reflection** — identify learning, remaining questions and next steps.
+
+Musical accompaniment is optional. The module does not play audio or require audio dependencies.
+
+#### Usage
+
+```python
+from methods.suggestopedia import (
+    SuggestopediaMaterial,
+    build_suggestopedia_plan,
+)
+
+material = SuggestopediaMaterial(
+    title="Introducing a new language",
+    objective="Use basic expressions in a simple conversation.",
+    content_blocks=(
+        "Good morning. How are you?",
+        "I am well, thank you. And you?",
+    ),
+    target_vocabulary=("good morning", "how are you", "thank you"),
+    role_play_scenarios=(
+        "Greet someone and introduce yourself.",
+    ),
+)
+
+plan = build_suggestopedia_plan(
+    material,
+    music_enabled=True,
+)
+
+for step in plan.steps:
+    print(step.phase.value)
+    print(step.purpose)
+```
+
+Run directly from the repository with `PYTHONPATH=src`, or import the installed module when the package has been installed.
+
+#### Architectural boundary
+
+Suggestopedia is an instructional methodology, not a transformation primitive or a new mastery criterion. This module therefore remains outside the core `cogteach` implementation.
+
+It does not:
+- modify the existing Ausbildung/Bildung methodology;
+- bypass the nine-criterion mastery requirements;
+- infer psychological states or learner receptiveness;
+- claim guaranteed learning improvements;
+- require an LLM, database, network connection or third-party runtime dependency.
+
+The planner produces an instructional structure. Learning outcomes must still be evaluated through appropriate, independent evidence.
+
+The implementation is Suggestopedia-inspired and does not claim to reproduce every historical practice or theoretical assertion associated with Lozanov's original method.
